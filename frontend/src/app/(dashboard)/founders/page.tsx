@@ -51,6 +51,9 @@ export default function FoundersPage() {
   const [company, setCompany] = useState('')
   const [reports, setReports] = useState(25)
   const [days, setDays] = useState(90)
+  // Winter pilot (2026-12-14): unlimited Axis except leads until a fixed date.
+  const [pilot, setPilot] = useState(true)
+  const [pilotUntil, setPilotUntil] = useState('2027-02-28')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
@@ -67,8 +70,9 @@ export default function FoundersPage() {
     if (!code.trim() || !company.trim()) { toast.error('Enter a code and the company it is for.'); return }
     setBusy(true)
     try {
-      const r = await api.billing.createCode({ code: code.trim(), company: company.trim(),
-                                               free_reports: reports, access_days: days })
+      const r = await api.billing.createCode(pilot
+        ? { code: code.trim(), company: company.trim(), pilot: true, pilot_until: pilotUntil }
+        : { code: code.trim(), company: company.trim(), free_reports: reports, access_days: days })
       toast.success(`${String(r.code)} created — copy its sign-up link from the list`)
       setCode(''); setCompany('')
       await load()
@@ -98,8 +102,10 @@ export default function FoundersPage() {
       <header>
         <h1 className="text-xl font-bold text-[#1a1a1a]">Founders &amp; Trials</h1>
         <p className="mt-1 text-sm text-[#6b7280]">
-          Each code works once and gives the reports and days you set below (tester default: 25 reports,
-          90 days), counted from the moment it&apos;s redeemed. That account becomes a founding member. Unused codes expire after 60 days.
+          Each code works once. A <strong>pilot code</strong> gives unlimited reports and crews (no leads) until
+          its end date, the same day for everyone, and can&apos;t be redeemed after it. A regular code gives the
+          reports and days you set, counted from redemption, and expires unused after 60 days. Either way the
+          account becomes a founding member.
           A random suffix is added to every name (FORTITUDE-K7Q2M) so codes can&apos;t be guessed.
           {!enforcing && <strong className="text-amber-700"> Billing enforcement is OFF — nothing is locked yet.</strong>}
         </p>
@@ -139,6 +145,18 @@ export default function FoundersPage() {
             placeholder="Company it's for" aria-label="Company"
             className="min-w-[220px] flex-1 rounded-md border border-[#dededc] bg-[#f8f8f7] px-3 py-2 text-sm" />
           <label className="flex items-center gap-1.5 text-sm text-[#4b5563]">
+            <input type="checkbox" checked={pilot} onChange={e => setPilot(e.target.checked)} aria-label="Pilot code" />
+            Pilot (unlimited)
+          </label>
+          {pilot ? (
+          <label className="flex items-center gap-1.5 text-sm text-[#4b5563]">
+            Until
+            <input type="date" value={pilotUntil} aria-label="Pilot end date"
+              onChange={e => setPilotUntil(e.target.value)}
+              className="rounded-md border border-[#dededc] bg-[#f8f8f7] px-2 py-2 text-sm" />
+          </label>
+          ) : (<>
+          <label className="flex items-center gap-1.5 text-sm text-[#4b5563]">
             Reports
             <input type="number" min={0} max={100} value={reports} aria-label="Free reports"
               onChange={e => setReports(Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
@@ -150,6 +168,7 @@ export default function FoundersPage() {
               onChange={e => setDays(Math.max(1, Math.min(90, Number(e.target.value) || 1)))}
               className="w-20 rounded-md border border-[#dededc] bg-[#f8f8f7] px-2 py-2 text-sm" />
           </label>
+          </>)}
           <button onClick={() => void create()} disabled={busy}
             className="rounded-md bg-[#1a1a1a] px-4 py-2 text-sm font-semibold text-white hover:bg-black disabled:opacity-50">
             {busy ? 'Creating…' : 'Create code'}
@@ -188,7 +207,9 @@ function FounderRowView({ r, open, onToggle, onCopy }: {
 }) {
   const trial = r.promo
     ? r.promo.active
-      ? `${r.promo.days_left}d · ${r.promo.reports_left}/${r.promo.reports_total} reports left`
+      ? r.promo.unlimited
+        ? `pilot · ${r.promo.days_left}d left · unlimited`
+        : `${r.promo.days_left}d · ${r.promo.reports_left}/${r.promo.reports_total} reports left`
       : `ended ${fmt(r.promo.access_until)}`
     : '—'
   return (

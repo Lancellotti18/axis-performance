@@ -264,7 +264,8 @@ export default function BillingSettings() {
         )}
       </Card>
 
-      <Card>
+      {/* No cards while payments are off for the pilot (BILLING_PAYMENTS on the server). */}
+      {SHOW_PRICING && <Card>
         <H>Payment methods</H>
         <p className="mt-1 text-sm text-[#6b7280]">
           Cards are held by Stripe — Axis never sees the number.
@@ -317,7 +318,7 @@ export default function BillingSettings() {
             {busy ? 'Opening…' : 'Add a card'}
           </button>
         )}
-      </Card>
+      </Card>}
     </>
   )
 }

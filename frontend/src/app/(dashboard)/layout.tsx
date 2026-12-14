@@ -29,8 +29,11 @@ const NAV_GROUPS: { title: string; items: { href: string; label: string; icon: (
     title: 'Tools',
     items: [
       { href: '/roof-v2',         label: 'Roof Report',         icon: IconAerial },
-      { href: '/find-roofs',      label: 'Find Roofs',          icon: IconFindRoofs },
-      { href: '/my-leads',        label: 'My Leads',            icon: IconFindRoofs },
+      // Leads hidden for the winter pilot (2026-12-14): pilot codes cover all of
+      // Axis EXCEPT leads, and leads cost money, which is switched off. The
+      // routes still work if typed; buying is refused server-side.
+      // { href: '/find-roofs',      label: 'Find Roofs',          icon: IconFindRoofs },
+      // { href: '/my-leads',        label: 'My Leads',            icon: IconFindRoofs },
       // Exterior Measurement Module hidden until it's past MVP — kept routable.
       // { href: '/exterior',     label: 'Exterior Module',     icon: IconAerial },
       { href: '/material-check',  label: 'Material Compliance', icon: IconMaterialCheck },

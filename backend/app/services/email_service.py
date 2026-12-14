@@ -97,6 +97,43 @@ def promo_ended(reports_used: int) -> tuple[str, str]:
     )
 
 
+def pilot_welcome(company: Optional[str], until_text: str) -> tuple[str, str]:
+    """(subject, text) right after a winter-pilot code is redeemed."""
+    who = f" for {company}" if company else ""
+    return (
+        "You're in - your Axis pilot access is active",
+        f"Hi there,\n\n"
+        f"Thank you for redeeming your code{who} and for helping me test Axis this winter.\n\n"
+        f"What you have, free, until {until_text}:\n"
+        f"- Unlimited roof measurements and reports\n"
+        f"- Material lists, CRM, inspections and dispatch\n\n"
+        f"No card is needed and nothing will be charged.\n\n"
+        f"To get started, log in, enter the address of a roof you're bidding, confirm the house, "
+        f"and Axis measures it and builds the report and material list.\n\n"
+        f"{_site()}/dashboard\n\n"
+        f"If a number doesn't match your tape or another report, reply and tell me - "
+        f"that is the most useful thing you can send me.\n\n"
+        f"Ryan Lancellotti\n"
+        f"Axis Performance - Wilmington, NC\n\n"
+        f"Axis Performance is a product of RW AI Infrastructure LLC, Wilmington, NC",
+    )
+
+
+def pilot_ended() -> tuple[str, str]:
+    """(subject, text) once the winter pilot ends. No plan pitch: pricing is
+    hidden while it runs, and nobody is charged."""
+    return (
+        "Thank you for testing Axis",
+        f"Hi there,\n\n"
+        f"The winter pilot has ended - thank you for testing Axis. Your projects and reports "
+        f"are still saved.\n\n"
+        f"If you want to keep using it, reply to this email and I'll keep your account going.\n\n"
+        f"Ryan Lancellotti\n"
+        f"Axis Performance - Wilmington, NC\n\n"
+        f"Axis Performance is a product of RW AI Infrastructure LLC, Wilmington, NC",
+    )
+
+
 def trial_request_owner(name: str, email: str, company: str, phone: str,
                         address: str | None = None) -> tuple[str, str]:
     """(subject, text) for Ryan: someone asked for a demo / free-trial code."""

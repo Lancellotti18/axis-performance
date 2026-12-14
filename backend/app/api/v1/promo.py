@@ -12,15 +12,16 @@ import logging
 import re
 import secrets
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 from app.core.auth import get_current_user, require_user, security
-from app.core.plans import enforcing, promo_state
+from app.core.plans import PROMO_UNLIMITED, enforcing, promo_state
 from app.core.supabase import get_supabase
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,23 @@ ops_router = APIRouter()
 
 CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{2,31}$")
 DEFAULT_UNREDEEMED_DAYS = 60
+
+# Winter pilot (Ryan, 2026-12-14): one code per company, unlimited Axis except
+# leads, good until the end of February. A pilot code is a promo_codes row with
+# access_days = 0; its expires_at is BOTH the last moment it can be redeemed and
+# the moment access ends, so every tester stops on the same day however late
+# they sign up.
+PILOT_END_DEFAULT = date(2027, 2, 28)
+_ET = ZoneInfo("America/New_York")
+
+
+def pilot_end(d: date) -> datetime:
+    """The last second of `d` in Wilmington time, as UTC."""
+    return datetime.combine(d, dtime(23, 59, 59), tzinfo=_ET).astimezone(timezone.utc)
+
+
+def is_pilot(pc: dict) -> bool:
+    return int(pc.get("access_days") or 0) == 0 and bool(pc.get("expires_at"))
 
 # Guessing defence. Company names are public, so a bare code like FORTITUDE is
 # guessable by anyone who knows who was emailed. Codes get a random suffix
@@ -174,9 +192,15 @@ async def redeem(body: RedeemRequest, user: dict = Depends(require_user)) -> dic
     if not claimed:
         _fail(uid, 409, "This code has already been used.")
 
-    reports = int(pc.get("free_reports") or 0)
-    days = int(pc.get("access_days") or 0)
-    until = now + timedelta(days=days)
+    pilot = is_pilot(pc)
+    if pilot:
+        reports = PROMO_UNLIMITED
+        until = exp                      # checked above: still in the future
+        days = max(1, -(-int((until - now).total_seconds()) // 86400))
+    else:
+        reports = int(pc.get("free_reports") or 0)
+        days = int(pc.get("access_days") or 0)
+        until = now + timedelta(days=days)
     fields = {
         "promo_code": code,
         "promo_reports_left": reports,
@@ -211,13 +235,18 @@ async def redeem(body: RedeemRequest, user: dict = Depends(require_user)) -> dic
 
     _send_welcome(db, uid, user.get("email") or "", pc.get("company"), reports, days, until)
     return {"redeemed": True, "code": code, "free_reports": reports, "access_days": days,
-            "access_until": until.isoformat(), "founding_member": True}
+            "access_until": until.isoformat(), "founding_member": True,
+            "unlimited": pilot}
 
 
 def _send_welcome(db, uid: str, email: str, company, reports: int, days: int, until: datetime) -> None:
     from app.services import email_service
     try:
-        subject, text = email_service.promo_welcome(company, reports, days, until.strftime("%B %-d"))
+        until_text = until.astimezone(_ET).strftime("%B %-d")
+        if reports == PROMO_UNLIMITED:
+            subject, text = email_service.pilot_welcome(company, until_text)
+        else:
+            subject, text = email_service.promo_welcome(company, reports, days, until_text)
         if email_service.send(email, subject, text):
             db.table("subscriptions").update({"promo_welcome_sent_at": _now().isoformat()}) \
                 .eq("user_id", uid).execute()
@@ -240,8 +269,11 @@ def send_ended_emails(db, now: Optional[datetime] = None) -> int:
         if sub.get("plan_key") and (sub.get("status") or "") in ("active", "trialing"):
             continue                     # subscribed in time: no "trial ended" email
         email = _email_for(db, sub["user_id"])
-        used = int(sub.get("promo_reports_total") or 0) - int(sub.get("promo_reports_left") or 0)
-        subject, text = email_service.promo_ended(max(0, used))
+        if int(sub.get("promo_reports_total") or 0) == PROMO_UNLIMITED:
+            subject, text = email_service.pilot_ended()
+        else:
+            used = int(sub.get("promo_reports_total") or 0) - int(sub.get("promo_reports_left") or 0)
+            subject, text = email_service.promo_ended(max(0, used))
         if email_service.send(email, subject, text):
             db.table("subscriptions").update({"promo_ended_sent_at": now.isoformat()}) \
                 .eq("user_id", sub["user_id"]).execute()
@@ -287,6 +319,10 @@ class CreateCode(BaseModel):
     access_days: int = Field(90, ge=1, le=90)
     expires_in_days: int = Field(DEFAULT_UNREDEEMED_DAYS, ge=1, le=365)
     notes: Optional[str] = Field(None, max_length=500)
+    # Pilot code: unlimited reports and crews (never leads) until pilot_until.
+    # free_reports / access_days / expires_in_days are ignored for one.
+    pilot: bool = False
+    pilot_until: Optional[date] = None
 
 
 @router.post("/admin/codes")
@@ -303,9 +339,16 @@ async def create_code(body: CreateCode, admin: dict = Depends(require_admin)) ->
             break
     if not code:
         raise HTTPException(status_code=500, detail="Could not generate a unique code. Try again.")
-    row = {"code": code, "company": body.company.strip(), "free_reports": body.free_reports,
-           "access_days": body.access_days, "notes": body.notes,
-           "expires_at": (_now() + timedelta(days=body.expires_in_days)).isoformat()}
+    if body.pilot:
+        end = pilot_end(body.pilot_until or PILOT_END_DEFAULT)
+        if end <= _now() or end > _now() + timedelta(days=365):
+            raise HTTPException(status_code=400, detail="Pick a pilot end date within the next year.")
+        row = {"code": code, "company": body.company.strip(), "free_reports": 0,
+               "access_days": 0, "notes": body.notes, "expires_at": end.isoformat()}
+    else:
+        row = {"code": code, "company": body.company.strip(), "free_reports": body.free_reports,
+               "access_days": body.access_days, "notes": body.notes,
+               "expires_at": (_now() + timedelta(days=body.expires_in_days)).isoformat()}
     created = db.table("promo_codes").insert(row).execute().data or [row]
     return created[0]
 
@@ -323,6 +366,7 @@ async def founders(admin: dict = Depends(require_admin)) -> dict:
         entry = {
             "code": pc["code"], "company": pc["company"],
             "free_reports": pc.get("free_reports"), "access_days": pc.get("access_days"),
+            "pilot": is_pilot(pc),
             "created_at": pc.get("created_at"), "expires_at": pc.get("expires_at"),
             "redeemed_at": pc.get("redeemed_at"),
             "state": "unused",

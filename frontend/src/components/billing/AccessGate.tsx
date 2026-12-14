@@ -47,7 +47,9 @@ export default function AccessGate({ children }: { children: React.ReactNode }) 
       if (pending) {
         try {
           const r = await api.billing.redeemCode(pending)
-          toast.success(`Welcome! ${r.free_reports} free reports and ${r.access_days} days of full access are active.`)
+          toast.success(r.unlimited
+            ? `Welcome! Unlimited Axis is active until ${new Date(r.access_until).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.`
+            : `Welcome! ${r.free_reports} free reports and ${r.access_days} days of full access are active.`)
         } catch (e) {
           toast.error(e instanceof Error ? e.message : 'Your code could not be redeemed.')
         }
@@ -80,10 +82,15 @@ export default function AccessGate({ children }: { children: React.ReactNode }) 
 function TrialBanner({ promo }: { promo: PromoState }) {
   const days = `${promo.days_left} day${promo.days_left === 1 ? '' : 's'}`
   const reports = `${promo.reports_left} free report${promo.reports_left === 1 ? '' : 's'}`
+  const until = promo.access_until
+    ? new Date(promo.access_until).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })
+    : ''
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-200 bg-emerald-50 px-6 py-2 text-sm text-emerald-900">
       <span>
-        <strong>{SHOW_PRICING ? 'Free trial' : 'Tester access'}:</strong> {days} and {reports} left
+        {promo.unlimited
+          ? <><strong>Pilot access:</strong> unlimited reports, free until {until}</>
+          : <><strong>{SHOW_PRICING ? 'Free trial' : 'Tester access'}:</strong> {days} and {reports} left</>}
         {promo.founding_member && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-semibold text-white">Founding member</span>}
       </span>
       {SHOW_PRICING && <Link href="/settings?tab=billing" className="font-semibold underline underline-offset-2">Choose a plan</Link>}

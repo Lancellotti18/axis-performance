@@ -25,6 +25,7 @@ import toast from 'react-hot-toast'
 
 import { api } from '@/lib/api'
 import { clearPlanIntent } from '@/lib/auth'
+import { SHOW_PRICING } from '@/lib/pricing-visibility'
 
 type PlanSummary = {
   name: string
@@ -37,6 +38,8 @@ type PlanSummary = {
 }
 
 export default function CheckoutPage() {
+  // Payments are off for the winter pilot: nobody lands on a card form.
+  if (!SHOW_PRICING) return <NoCheckout />
   return (
     <Suspense fallback={<Centered>Loading…</Centered>}>
       <Checkout />
@@ -241,4 +244,10 @@ function Centered({ children }: { children: React.ReactNode }) {
       {children}
     </div>
   )
+}
+
+function NoCheckout() {
+  const router = useRouter()
+  useEffect(() => { clearPlanIntent(); router.replace('/dashboard') }, [router])
+  return <Centered>Axis is free for testers right now. Taking you to your dashboard…</Centered>
 }

@@ -73,6 +73,15 @@ PAST_DUE_GRACE_DAYS = 5
 GRACE_WARNING_DAYS = 5
 
 
+def payments_enabled() -> bool:
+    """Whether Axis takes money at all. OFF by default (Ryan, 2026-12-14): the
+    winter pilot runs on free codes, so every endpoint that would start a
+    charge — subscribe, change plan, buy a report, buy a lead, add a card —
+    refuses until BILLING_PAYMENTS=true is set on Render. Separate from
+    BILLING_ENFORCE, which keeps the app locked to code holders."""
+    return (os.environ.get("BILLING_PAYMENTS") or "").strip().lower() in {"1", "true", "yes"}
+
+
 def enforcing() -> bool:
     """Read at call time, not import time — Render's environment is not
     reliably visible to pydantic-settings at startup (see visualizer_service
@@ -135,6 +144,12 @@ def period_bounds(sub: dict) -> tuple[Optional[datetime], Optional[datetime]]:
 # Crews a company-code trial may run on the dispatch board (Ryan, 2026-10-12).
 PROMO_CREWS = 1
 
+# A PILOT code (winter 2026-27) gives unlimited reports and crews until a fixed
+# date instead of N reports for N days. No migration was needed: the code row
+# carries access_days = 0 (its expires_at is the pilot's end date), and the
+# redeeming account's promo_reports_total/left are set to this sentinel.
+PROMO_UNLIMITED = -1
+
 
 def evaluate(sub: Optional[dict], action: Action, *, reports_used: int = 0,
              overage_purchased: int = 0, crews_used: int = 0,
@@ -191,12 +206,14 @@ def evaluate(sub: Optional[dict], action: Action, *, reports_used: int = 0,
         # free tier and no automatic free report (Ryan, 2026-10-08): access
         # comes from a plan or a company code, nothing else.
         if promo["active"]:
-            return decide(True, f"promo: {promo['days_left']} days and "
-                                f"{promo['reports_left']} reports left")
+            left = "unlimited" if promo["unlimited"] else promo["reports_left"]
+            return decide(True, f"promo: {promo['days_left']} days and {left} reports left")
         return decide(False, promo["ended_reason"] or "no active subscription")
 
     if action == "generate_report":
         if not subscribed:
+            if promo["active"] and promo["unlimited"]:
+                return decide(True, "pilot: unlimited reports")
             if promo["active"] and promo["reports_left"] > 0:
                 return decide(True, f"promo: report {promo['reports_used_next']} of {promo['reports_total']}")
             if promo["active"]:
@@ -227,6 +244,8 @@ def evaluate(sub: Optional[dict], action: Action, *, reports_used: int = 0,
         if not subscribed:
             # A running promo is a taste of Dispatch, not a free crew board:
             # one crew, the most a trial needs to see how scheduling works.
+            if promo["active"] and promo["unlimited"]:
+                return decide(True, "pilot: unlimited crews")
             if promo["active"] and crews_used < PROMO_CREWS:
                 return decide(True, f"promo: crew {crews_used + 1} of {PROMO_CREWS}")
             if promo["active"]:
@@ -276,8 +295,9 @@ def promo_state(sub: Optional[dict], now: Optional[datetime] = None) -> dict:
     sub = sub or {}
     now = now or datetime.now(timezone.utc)
     until = _ts(sub.get("promo_access_until"))
-    left = max(0, int(sub.get("promo_reports_left") or 0))
-    total = max(left, int(sub.get("promo_reports_total") or 0))
+    unlimited = int(sub.get("promo_reports_total") or 0) == PROMO_UNLIMITED
+    left = 0 if unlimited else max(0, int(sub.get("promo_reports_left") or 0))
+    total = 0 if unlimited else max(left, int(sub.get("promo_reports_total") or 0))
     had_promo = until is not None
     active = had_promo and until > now
     # Whole days, rounded UP: 6 days and 1 hour left reads "7 days left".
@@ -285,7 +305,9 @@ def promo_state(sub: Optional[dict], now: Optional[datetime] = None) -> dict:
     if not had_promo:
         ended = None
     elif not active:
-        ended = "your free trial has ended — choose a plan to keep using Axis"
+        ended = ("your free trial has ended — choose a plan to keep using Axis"
+                 if payments_enabled() else
+                 "your tester access has ended — email lance@rwinfrastructure.com to keep using Axis")
     else:
         ended = None
     return {
@@ -293,6 +315,7 @@ def promo_state(sub: Optional[dict], now: Optional[datetime] = None) -> dict:
         "active": active,
         "access_until": until.isoformat() if until else None,
         "days_left": days_left,
+        "unlimited": unlimited,
         "reports_left": left,
         "reports_total": total,
         "reports_used_next": max(1, total - left + 1),

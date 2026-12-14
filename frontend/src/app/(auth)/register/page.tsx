@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { PENDING_CODE_KEY } from '@/components/billing/PromoCodeBox'
+import { SHOW_PRICING } from '@/lib/pricing-visibility'
 import { signUp, signIn, resendConfirmation, postAuthDestination, seedProfileFromSignup, type PlanIntent } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 import { Button, Input, Label } from '@/components/ui'
@@ -50,7 +51,8 @@ function PlanSummary({ intent }: { intent: PlanIntent }) {
 function RegisterForm() {
   const router = useRouter()
   const params = useSearchParams()
-  const planParam = params.get('plan')
+  // No plan badge or checkout hop while payments are off for the pilot.
+  const planParam = SHOW_PRICING ? params.get('plan') : null
   const intent: PlanIntent | null = planParam && /^[a-z]+$/.test(planParam)
     ? { plan: planParam, interval: params.get('interval') === 'year' ? 'year' : 'month' }
     : null

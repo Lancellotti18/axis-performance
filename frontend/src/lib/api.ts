@@ -335,6 +335,8 @@ export interface PromoState {
   days_left: number
   reports_left: number
   reports_total: number
+  /** Winter-pilot code: unlimited reports and crews until access_until. */
+  unlimited?: boolean
   ended: boolean
   ended_reason: string | null
   founding_member: boolean
@@ -345,6 +347,7 @@ export interface FounderRow {
   company: string
   free_reports: number
   access_days: number
+  pilot?: boolean
   created_at: string | null
   expires_at: string | null
   redeemed_at: string | null
@@ -1011,12 +1014,12 @@ export const api = {
     // Company codes: 3 free reports + 7 days of full access, founding member.
     redeemCode: (code: string) =>
       apiRequest<{ redeemed: boolean; code: string; free_reports: number; access_days: number;
-                   access_until: string; founding_member: boolean }>(`/api/v1/billing/promo/redeem`,
+                   access_until: string; founding_member: boolean; unlimited?: boolean }>(`/api/v1/billing/promo/redeem`,
         { method: 'POST', body: JSON.stringify({ code }) }),
     founders: () =>
       apiRequest<{ codes: FounderRow[]; enforcing: boolean }>(`/api/v1/billing/promo/admin/founders`),
     createCode: (body: { code: string; company: string; free_reports?: number; access_days?: number;
-                         expires_in_days?: number; notes?: string }) =>
+                         expires_in_days?: number; notes?: string; pilot?: boolean; pilot_until?: string }) =>
       apiRequest<Record<string, unknown>>(`/api/v1/billing/promo/admin/codes`,
         { method: 'POST', body: JSON.stringify(body) }),
     paymentMethods: () =>

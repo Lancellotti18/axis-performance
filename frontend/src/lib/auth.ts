@@ -1,5 +1,6 @@
 'use client'
 import { supabase, getCachedSession, confirmTabAccount } from './supabase'
+import { SHOW_PRICING } from '@/lib/pricing-visibility'
 
 /** A plan picked on the homepage before the account existed. */
 export interface PlanIntent { plan: string; interval: 'month' | 'year' }
@@ -77,7 +78,7 @@ function planIntentOf(user: AuthUser | null | undefined): PlanIntent | null {
  *  otherwise the dashboard. Used by signup, the email-confirmation callback
  *  and login, so the plan is never lost whichever way they come back in. */
 export function postAuthDestination(user: AuthUser | null | undefined): string {
-  const pi = planIntentOf(user)
+  const pi = SHOW_PRICING ? planIntentOf(user) : null
   return pi ? `/checkout?plan=${pi.plan}&interval=${pi.interval}` : '/dashboard'
 }
 

@@ -32,6 +32,17 @@ from app.core.plans import (
 )
 from app.core.supabase import get_supabase
 
+
+def require_payments() -> None:
+    """Refuse anything that could charge a card while payments are switched
+    off for the winter pilot (plans.payments_enabled)."""
+    from app.core.plans import payments_enabled
+    if not payments_enabled():
+        raise HTTPException(status_code=403, detail={
+            "error": "payments_paused",
+            "message": "Axis isn't taking payments right now - it's free for testers this winter.",
+        })
+
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
@@ -176,7 +187,7 @@ class SubscribeRequest(BaseModel):
     interval: str = "month"
 
 
-@router.post("/subscribe")
+@router.post("/subscribe", dependencies=[Depends(require_payments)])
 async def subscribe(body: SubscribeRequest, user: dict = Depends(require_user)) -> dict:
     """Start a subscription and hand back a client secret for the card form.
 
@@ -333,7 +344,7 @@ async def list_payment_methods(user: dict = Depends(require_user)) -> dict:
     return {"payment_methods": rows}
 
 
-@router.post("/payment-methods/setup-intent")
+@router.post("/payment-methods/setup-intent", dependencies=[Depends(require_payments)])
 async def create_setup_intent(user: dict = Depends(require_user)) -> dict:
     """Client secret for adding a card without charging it.
 
@@ -516,7 +527,7 @@ def _write_schedule(db, user_id: str, fields: dict) -> None:
             raise
 
 
-@router.post("/change-plan")
+@router.post("/change-plan", dependencies=[Depends(require_payments)])
 async def change_plan(body: ChangePlanRequest, user: dict = Depends(require_user)) -> dict:
     """Change plan and/or billing period.
 
@@ -647,7 +658,7 @@ async def cancel_plan(user: dict = Depends(require_user)) -> dict:
     return {"ok": True, "access_until": sub.get("current_period_end")}
 
 
-@router.post("/resume")
+@router.post("/resume", dependencies=[Depends(require_payments)])
 async def resume_plan(user: dict = Depends(require_user)) -> dict:
     """Undo a pending cancellation, while the period is still running."""
     from app.services import stripe_service
@@ -812,7 +823,7 @@ def _release_stale_reservations(db, county: str, pin: str) -> None:
             logger.info("could not expire reservation %s: %s", row.get("id"), e)
 
 
-@router.post("/purchase-lead")
+@router.post("/purchase-lead", dependencies=[Depends(require_payments)])
 async def purchase_lead(body: PurchaseLeadRequest,
                         user: dict = Depends(require_user)) -> dict:
     """Buy one exclusive lead for $50.
@@ -1293,7 +1304,7 @@ class PurchaseReportRequest(BaseModel):
     quantity: int = 1
 
 
-@router.post("/purchase-report")
+@router.post("/purchase-report", dependencies=[Depends(require_payments)])
 async def purchase_extra_report(body: PurchaseReportRequest,
                                 user: dict = Depends(require_user)) -> dict:
     """Charge the card on file for one more report, after they said yes.

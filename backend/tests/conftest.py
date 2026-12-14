@@ -26,6 +26,15 @@ os.environ.setdefault("GROQ_API_KEY", "test-key")
 
 
 @pytest.fixture(autouse=True)
+def _payments_on(monkeypatch):
+    """The suite was written with payments live. Production runs with them OFF
+    for the winter pilot (plans.payments_enabled); tests about that switch
+    turn it off themselves."""
+    monkeypatch.setenv("BILLING_PAYMENTS", "true")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _reset_promo_and_entitlement_state():
     """Process-wide throttles and caches must not leak between tests."""
     from app.api.v1 import promo

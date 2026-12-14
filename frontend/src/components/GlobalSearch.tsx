@@ -13,8 +13,7 @@ const PAGES: { label: string; href: string }[] = [
   { label: 'Dashboard', href: '/dashboard' },
   { label: 'Projects', href: '/projects' },
   { label: 'Roof Report', href: '/roof-v2' },
-  { label: 'Find Roofs', href: '/find-roofs' },
-  { label: 'My Leads', href: '/my-leads' },
+  // Find Roofs / My Leads hidden for the winter pilot (no leads, no payments).
   { label: 'Material Compliance', href: '/material-check' },
   { label: 'Roof Visualizer', href: '/home-visualizer' },
   { label: 'Storm Risk Report', href: '/storm-report' },

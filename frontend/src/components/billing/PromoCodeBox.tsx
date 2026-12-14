@@ -25,7 +25,9 @@ export default function PromoCodeBox({ onRedeemed, compact = false }: {
     setBusy(true); setError(null)
     try {
       const r = await api.billing.redeemCode(c)
-      toast.success(`Code redeemed — ${r.free_reports} free reports and ${r.access_days} days of full access.`)
+      toast.success(r.unlimited
+        ? `Code redeemed — unlimited Axis until ${new Date(r.access_until).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.`
+        : `Code redeemed — ${r.free_reports} free reports and ${r.access_days} days of full access.`)
       try { localStorage.removeItem(PENDING_CODE_KEY) } catch { /* ignore */ }
       setCode('')
       onRedeemed?.()
