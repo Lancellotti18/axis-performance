@@ -225,26 +225,22 @@ def forget_metadata(lat: float, lng: float, *, radius_m: float = 35.0,
     _meta_cache.pop(_meta_key(lat, lng, radius_m, pixel_m), None)
 
 
-async def fetch_metadata(lat: float, lng: float, api_key: str, *, radius_m: float = 35.0,
-                         pixel_m: float = 0.1) -> tuple[Optional[dict], Optional[str]]:
-    """(metadata, reason_it_failed) for one house — one cheap request.
+# Matches roofing_v2.STALE_IMAGERY_YEARS: imagery older than this is where a
+# newer, lower-quality capture is worth asking for.
+NEWER_IMAGERY_CHECK_YEARS = 5
 
-    Separate from the downloads so the imagery date can be checked before
-    committing to several megabytes of GeoTIFF.
-    """
-    if not api_key:
-        return None, "Google Solar API key not configured"
 
-    key = _meta_key(lat, lng, radius_m, pixel_m)
-    hit = _meta_cache.get(key)
-    if hit and (time.monotonic() - hit[0]) < _META_TTL_S:
-        return hit[1], None
+def _years_old(imagery_date: Optional[str]) -> float:
+    from datetime import date
+    try:
+        y, m, d = (int(x) for x in str(imagery_date)[:10].split("-"))
+        return (date.today() - date(y, m, d)).days / 365.25
+    except (ValueError, TypeError):
+        return 0.0
 
-    params = {
-        "location.latitude": f"{lat:.7f}", "location.longitude": f"{lng:.7f}",
-        "radiusMeters": str(radius_m), "view": "IMAGERY_LAYERS",
-        "requiredQuality": "MEDIUM", "pixelSizeMeters": str(pixel_m), "key": api_key,
-    }
+
+async def _request_meta(params: dict) -> tuple[Optional[dict], Optional[str]]:
+    """One dataLayers:get call -> (metadata with imagery_date, reason it failed)."""
     try:
         async with httpx.AsyncClient(timeout=60) as client:
             r = await client.get(DATA_LAYERS_URL, params=params)
@@ -265,12 +261,52 @@ async def fetch_metadata(lat: float, lng: float, api_key: str, *, radius_m: floa
         meta = r.json()
     except Exception as e:
         return None, f"Google Data Layers unreachable: {str(e)[:150]}"
-
     d = meta.get("imageryDate") or {}
     if d.get("year"):
         meta["imagery_date"] = f"{int(d['year']):04d}-{int(d.get('month', 1)):02d}-{int(d.get('day', 1)):02d}"
     if not meta.get("dsmUrl") or not meta.get("maskUrl"):
         return None, "Google returned no height map or roof mask here"
+    return meta, None
+
+
+async def fetch_metadata(lat: float, lng: float, api_key: str, *, radius_m: float = 35.0,
+                         pixel_m: float = 0.1) -> tuple[Optional[dict], Optional[str]]:
+    """(metadata, reason_it_failed) for one house — one cheap request.
+
+    Separate from the downloads so the imagery date can be checked before
+    committing to several megabytes of GeoTIFF.
+    """
+    if not api_key:
+        return None, "Google Solar API key not configured"
+
+    key = _meta_key(lat, lng, radius_m, pixel_m)
+    hit = _meta_cache.get(key)
+    if hit and (time.monotonic() - hit[0]) < _META_TTL_S:
+        return hit[1], None
+
+    params = {
+        "location.latitude": f"{lat:.7f}", "location.longitude": f"{lng:.7f}",
+        "radiusMeters": str(radius_m), "view": "IMAGERY_LAYERS",
+        "requiredQuality": "MEDIUM", "pixelSizeMeters": str(pixel_m), "key": api_key,
+    }
+    meta, reason = await _request_meta(params)
+    if meta is None:
+        return None, reason
+
+    # requiredQuality is a MINIMUM, so Google hands back its HIGHEST-quality
+    # capture even when that capture is far older than a MEDIUM one. 3574
+    # Johnson Grant Dr, New Hill NC (2026-12-14): HIGH = October 2012, solid
+    # forest, the subdivision not built yet; MEDIUM = March 2022, the house.
+    # Auto-measure measured the trees and gave up. So when the best capture is
+    # old enough to trigger the "old photo" question, ask for exactly-MEDIUM
+    # too and keep whichever is newer. One extra request, old houses only.
+    if _years_old(meta.get("imagery_date")) > NEWER_IMAGERY_CHECK_YEARS:
+        newer, _ = await _request_meta({**params, "exactQualityRequired": "true"})
+        if newer and (newer.get("imagery_date") or "") > (meta.get("imagery_date") or ""):
+            logger.info("using newer MEDIUM imagery %s over HIGH %s at %.6f,%.6f",
+                        newer.get("imagery_date"), meta.get("imagery_date"), lat, lng)
+            newer["replaced_older_imagery"] = meta.get("imagery_date")
+            meta = newer
 
     if len(_meta_cache) > 64:
         _meta_cache.clear()

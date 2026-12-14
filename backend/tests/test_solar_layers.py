@@ -141,8 +141,8 @@ class _FakeResp:
     def json(self): return self._payload
 
 
-def _meta_payload():
-    return {"imageryDate": {"year": 2017, "month": 10, "day": 20},
+def _meta_payload(year=2023):
+    return {"imageryDate": {"year": year, "month": 10, "day": 20},
             "dsmUrl": "https://example.test/dsm?id=1",
             "maskUrl": "https://example.test/mask?id=2",
             "rgbUrl": "https://example.test/rgb?id=3"}
@@ -166,7 +166,7 @@ def test_the_imagery_date_comes_back_without_downloading_anything(monkeypatch):
     _patch_http(monkeypatch, calls)
     meta, reason = asyncio.run(L.fetch_metadata(34.2257, -77.9447, "k"))
     assert reason is None
-    assert meta["imagery_date"] == "2017-10-20"
+    assert meta["imagery_date"] == "2023-10-20"
     assert calls["n"] == 1, "one small request, not the three rasters"
 
 
@@ -219,3 +219,57 @@ def test_forgetting_a_house_clears_only_that_house(monkeypatch):
     assert calls["n"] == 2
     asyncio.run(L.fetch_metadata(34.2257, -77.9447, "k"))     # refetched
     assert calls["n"] == 3
+
+
+# ── Newer MEDIUM imagery beats an old HIGH capture ───────────────────────
+# 3574 Johnson Grant Dr, New Hill NC (2026-12-14): Google's HIGH capture is
+# October 2012 (forest, house not built), its MEDIUM one March 2022 (the house).
+
+def _patch_two_captures(monkeypatch, calls, high_year, medium_year):
+    class _Client:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def get(self, url, params=None):
+            exact = (params or {}).get("exactQualityRequired") == "true"
+            calls.append("exact" if exact else "best")
+            if exact and medium_year is None:
+                return _FakeResp(404, {})
+            return _FakeResp(200, _meta_payload(medium_year if exact else high_year))
+    monkeypatch.setattr(L.httpx, "AsyncClient", _Client)
+
+
+def test_an_old_high_capture_is_replaced_by_a_newer_medium_one(monkeypatch):
+    import asyncio
+    L._meta_cache.clear()
+    calls = []
+    _patch_two_captures(monkeypatch, calls, 2012, 2022)
+    meta, reason = asyncio.run(L.fetch_metadata(35.6815359, -78.9495959, "k"))
+    assert reason is None
+    assert meta["imagery_date"] == "2022-10-20"
+    assert meta["replaced_older_imagery"] == "2012-10-20"
+    assert calls == ["best", "exact"]
+
+
+def test_recent_high_imagery_costs_no_second_request(monkeypatch):
+    import asyncio
+    L._meta_cache.clear()
+    calls = []
+    _patch_two_captures(monkeypatch, calls, 2024, 2025)
+    meta, _ = asyncio.run(L.fetch_metadata(35.6815359, -78.9495959, "k"))
+    assert meta["imagery_date"] == "2024-10-20" and calls == ["best"]
+
+
+def test_an_old_capture_is_kept_when_nothing_newer_exists(monkeypatch):
+    import asyncio
+    L._meta_cache.clear()
+    calls = []
+    _patch_two_captures(monkeypatch, calls, 2012, None)          # no MEDIUM at all
+    meta, reason = asyncio.run(L.fetch_metadata(35.6815359, -78.9495959, "k"))
+    assert reason is None and meta["imagery_date"] == "2012-10-20"
+    assert "replaced_older_imagery" not in meta
+
+    L._meta_cache.clear(); calls.clear()
+    _patch_two_captures(monkeypatch, calls, 2016, 2014)          # MEDIUM is even older
+    meta, _ = asyncio.run(L.fetch_metadata(35.6815359, -78.9495959, "k"))
+    assert meta["imagery_date"] == "2016-10-20"
